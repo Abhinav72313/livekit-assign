@@ -1,4 +1,5 @@
 from . import io, run_result
+from .backchannel import BackchannelConfig
 from .agent import Agent, AgentTask, ModelSettings
 from .agent_session import AgentSession, VoiceActivityVideoSampler
 from .events import (
@@ -51,6 +52,7 @@ __all__ = [
     "_ParticipantAudioOutput",
     "_ParticipantTranscriptionOutput",
     "_ParticipantStreamTranscriptionOutput",
+    "BackchannelConfig",
 ]
 
 # Cleanup docs of unexported modules

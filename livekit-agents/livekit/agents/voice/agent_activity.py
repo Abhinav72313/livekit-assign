@@ -40,6 +40,7 @@ from ..tokenize.basic import split_words
 from ..types import NOT_GIVEN, FlushSentinel, NotGivenOr
 from ..utils.misc import is_given
 from ._utils import _set_participant_attributes
+from .backchannel import BackchannelFilter
 from .agent import (
     Agent,
     ModelSettings,
@@ -113,6 +114,8 @@ class AgentActivity(RecognitionHooks):
         self._audio_recognition: AudioRecognition | None = None
         self._lock = asyncio.Lock()
         self._tool_choice: llm.ToolChoice | None = None
+
+        self._backchannel_filter = BackchannelFilter(self._session.options.backchannel_config)
 
         self._started = False
         self._closed = False
@@ -1185,6 +1188,16 @@ class AgentActivity(RecognitionHooks):
             if len(split_words(text, split_character=True)) < opt.min_interruption_words:
                 return
 
+            agent_is_speaking = (
+                self._current_speech is not None
+                and not self._current_speech.done()
+                and not self._current_speech.interrupted
+            )
+
+            classification = self._backchannel_filter.classify_transcript(text, agent_is_speaking)
+            if classification == "ignore":
+                return
+
         if self._rt_session is not None:
             self._rt_session.start_user_activity()
 
@@ -1292,6 +1305,29 @@ class AgentActivity(RecognitionHooks):
             "manual",
             "realtime_llm",
         ):
+            # Check if we should resume a false interruption (backchannel)
+            if (
+                self._paused_speech
+                and self._backchannel_filter.is_backchannel_only(ev.alternatives[0].text)
+            ):
+                # It was just a backchannel, resume the speech
+                if (
+                    self._session.options.resume_false_interruption
+                    and self._session.output.audio
+                    and self._session.output.audio.can_pause
+                    and not self._paused_speech.done()
+                ):
+                    self._session._update_agent_state("speaking")
+                    self._session.output.audio.resume()
+                    self._session.emit(
+                        "agent_false_interruption", AgentFalseInterruptionEvent(resumed=True)
+                    )
+                    self._paused_speech = None
+                    if self._false_interruption_timer:
+                        self._false_interruption_timer.cancel()
+                        self._false_interruption_timer = None
+                    return
+
             self._interrupt_by_audio_activity()
 
             if (
